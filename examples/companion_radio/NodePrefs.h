@@ -8,6 +8,9 @@
 #define ADVERT_LOC_NONE       0
 #define ADVERT_LOC_SHARE      1
 
+#define CONNECT_MODE_BLE      0
+#define CONNECT_MODE_TCP      1
+
 struct NodePrefs {  // persisted to file
   float airtime_factor;
   char node_name[32];
@@ -34,4 +37,7 @@ struct NodePrefs {  // persisted to file
   uint8_t autoadd_max_hops;  // 0 = no limit, 1 = direct (0 hops), N = up to N-1 hops (max 64)
   char default_scope_name[31];
   uint8_t default_scope_key[16];
+  uint8_t connect_mode;      // CONNECT_MODE_BLE or CONNECT_MODE_TCP (ignored on USB/serial-only builds)
+  char wifi_ssid[32];        // empty -> fall back to compile-time WIFI_SSID
+  char wifi_pwd[128];        // empty -> fall back to compile-time WIFI_PWD
 };

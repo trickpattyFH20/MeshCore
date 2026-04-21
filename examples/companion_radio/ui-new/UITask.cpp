@@ -2,7 +2,7 @@
 #include <helpers/TxtDataHelpers.h>
 #include "../MyMesh.h"
 #include "target.h"
-#ifdef WIFI_SSID
+#if defined(WIFI_SSID) || defined(MULTI_TRANSPORT)
   #include <WiFi.h>
 #endif
 
@@ -88,9 +88,37 @@ class HomeScreen : public UIScreen {
 #if UI_SENSORS_PAGE == 1
     SENSORS,
 #endif
+#ifdef MULTI_TRANSPORT
+    CONN_MODE,
+#endif
+#if defined(WIFI_SSID) || defined(MULTI_TRANSPORT)
+    NETWORK,     // visible when TCP transport is active
+#endif
     SHUTDOWN,
     Count    // keep as last
   };
+
+  bool isPageVisible(uint8_t p) const {
+#if defined(WIFI_SSID) || defined(MULTI_TRANSPORT)
+    if (p == HomePage::NETWORK) {
+  #ifdef MULTI_TRANSPORT
+      return _node_prefs->connect_mode == CONNECT_MODE_TCP;
+  #else
+      return true;   // WIFI_SSID-only build: TCP is the only transport
+  #endif
+    }
+#endif
+    return true;
+  }
+
+  uint8_t nextVisible(uint8_t p, int dir) const {
+    uint8_t n = p;
+    for (uint8_t i = 0; i < HomePage::Count; i++) {
+      n = (uint8_t)((n + HomePage::Count + dir) % HomePage::Count);
+      if (isPageVisible(n)) return n;
+    }
+    return p;
+  }
 
   UITask* _task;
   mesh::RTCClock* _rtc;
@@ -192,15 +220,21 @@ public:
     // battery voltage
     renderBatteryIndicator(display, _task->getBattMilliVolts());
 
-    // curr page indicator
+    // curr page indicator (only draws dots for visible pages)
     int y = 14;
-    int x = display.width() / 2 - 5 * (HomePage::Count-1);
-    for (uint8_t i = 0; i < HomePage::Count; i++, x += 10) {
+    uint8_t visibleCount = 0;
+    for (uint8_t i = 0; i < HomePage::Count; i++) {
+      if (isPageVisible(i)) visibleCount++;
+    }
+    int x = display.width() / 2 - 5 * (visibleCount - 1);
+    for (uint8_t i = 0; i < HomePage::Count; i++) {
+      if (!isPageVisible(i)) continue;
       if (i == _page) {
         display.fillRect(x-1, y-1, 3, 3);
       } else {
         display.fillRect(x, y, 1, 1);
       }
+      x += 10;
     }
 
     if (_page == HomePage::FIRST) {
@@ -209,18 +243,35 @@ public:
       sprintf(tmp, "MSG: %d", _task->getMsgCount());
       display.drawTextCentered(display.width() / 2, 20, tmp);
 
-      #ifdef WIFI_SSID
-        IPAddress ip = WiFi.localIP();
-        snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
-        display.setTextSize(1);
-        display.drawTextCentered(display.width() / 2, 54, tmp); 
-      #endif
+#if defined(WIFI_SSID) || defined(MULTI_TRANSPORT)
+      {
+  #ifdef MULTI_TRANSPORT
+        bool wifi_active = (_node_prefs->connect_mode == CONNECT_MODE_TCP);
+  #else
+        bool wifi_active = true;
+  #endif
+        if (wifi_active) {
+          IPAddress ip = WiFi.localIP();
+          if ((uint32_t)ip != 0) {
+            snprintf(tmp, sizeof(tmp), "IP: %d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+            display.setColor(DisplayDriver::GREEN);
+            display.setTextSize(1);
+            display.drawTextCentered(display.width() / 2, 54, tmp);
+          }
+        }
+      }
+#endif
+
       if (_task->hasConnection()) {
         display.setColor(DisplayDriver::GREEN);
         display.setTextSize(1);
         display.drawTextCentered(display.width() / 2, 43, "< Connected >");
 
-      } else if (the_mesh.getBLEPin() != 0) { // BT pin
+      } else if (the_mesh.getBLEPin() != 0
+#ifdef MULTI_TRANSPORT
+                 && _node_prefs->connect_mode == CONNECT_MODE_BLE
+#endif
+                ) { // BT pin - only meaningful when BLE is the active transport
         display.setColor(DisplayDriver::RED);
         display.setTextSize(2);
         sprintf(tmp, "Pin:%d", the_mesh.getBLEPin());
@@ -401,17 +452,52 @@ public:
         display.drawXbm((display.width() - 32) / 2, 18, power_icon, 32, 32);
         display.drawTextCentered(display.width() / 2, 64 - 11, "hibernate:" PRESS_LABEL);
       }
+#ifdef MULTI_TRANSPORT
+    } else if (_page == HomePage::CONN_MODE) {
+      display.setColor(DisplayDriver::YELLOW);
+      display.setTextSize(1);
+      display.drawTextCentered(display.width() / 2, 20, "Connect Mode");
+      display.setColor(DisplayDriver::GREEN);
+      display.setTextSize(2);
+      const char* label = (_node_prefs->connect_mode == CONNECT_MODE_TCP) ? "TCP" : "BLE";
+      display.drawTextCentered(display.width() / 2, 32, label);
+      display.setTextSize(1);
+      display.setColor(DisplayDriver::YELLOW);
+      display.drawTextCentered(display.width() / 2, 64 - 11, "toggle:" PRESS_LABEL);
+#endif
+#if defined(WIFI_SSID) || defined(MULTI_TRANSPORT)
+    } else if (_page == HomePage::NETWORK) {
+      display.setColor(DisplayDriver::YELLOW);
+      display.setTextSize(1);
+      display.drawTextCentered(display.width() / 2, 20, "Network");
+      IPAddress ip = WiFi.localIP();
+      if ((uint32_t)ip == 0) {
+        display.setColor(DisplayDriver::RED);
+        display.setTextSize(1);
+        display.drawTextCentered(display.width() / 2, 36, "connecting...");
+      } else {
+        display.setColor(DisplayDriver::GREEN);
+        display.setTextSize(1);
+        snprintf(tmp, sizeof(tmp), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+        display.drawTextCentered(display.width() / 2, 32, tmp);
+#ifndef TCP_PORT
+  #define TCP_PORT 5000
+#endif
+        snprintf(tmp, sizeof(tmp), "port %d", TCP_PORT);
+        display.drawTextCentered(display.width() / 2, 46, tmp);
+      }
+#endif
     }
     return 5000;   // next render after 5000 ms
   }
 
   bool handleInput(char c) override {
     if (c == KEY_LEFT || c == KEY_PREV) {
-      _page = (_page + HomePage::Count - 1) % HomePage::Count;
+      _page = nextVisible(_page, -1);
       return true;
     }
     if (c == KEY_NEXT || c == KEY_RIGHT) {
-      _page = (_page + 1) % HomePage::Count;
+      _page = nextVisible(_page, +1);
       if (_page == HomePage::RECENT) {
         _task->showAlert("Recent adverts", 800);
       }
@@ -451,6 +537,12 @@ public:
       _shutdown_init = true;  // need to wait for button to be released
       return true;
     }
+#ifdef MULTI_TRANSPORT
+    if (c == KEY_ENTER && _page == HomePage::CONN_MODE) {
+      _task->toggleConnectMode();
+      return true;
+    }
+#endif
     return false;
   }
 };
@@ -921,3 +1013,26 @@ void UITask::toggleBuzzer() {
     _next_refresh = 0;  // trigger refresh
   #endif
 }
+
+#ifdef MULTI_TRANSPORT
+void UITask::toggleConnectMode() {
+  uint8_t next = (the_mesh.getConnectMode() == CONNECT_MODE_BLE) ? CONNECT_MODE_TCP : CONNECT_MODE_BLE;
+  the_mesh.setConnectMode(next);  // persists via savePrefs()
+  if (_display != NULL && _display->isOn()) {
+    _display->startFrame();
+    _display->setColor(DisplayDriver::YELLOW);
+    _display->setTextSize(1);
+    _display->drawTextCentered(_display->width() / 2, 20, "Connect Mode");
+    _display->setColor(DisplayDriver::GREEN);
+    _display->setTextSize(2);
+    _display->drawTextCentered(_display->width() / 2, 32,
+        next == CONNECT_MODE_TCP ? "TCP" : "BLE");
+    _display->setTextSize(1);
+    _display->setColor(DisplayDriver::YELLOW);
+    _display->drawTextCentered(_display->width() / 2, 52, "rebooting...");
+    _display->endFrame();
+  }
+  delay(1500);
+  _board->reboot();
+}
+#endif

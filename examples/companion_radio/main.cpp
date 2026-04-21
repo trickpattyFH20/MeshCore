@@ -35,7 +35,25 @@ static uint32_t _atoi(const char* sp) {
 #endif
 
 #ifdef ESP32
-  #ifdef WIFI_SSID
+  #if defined(MULTI_TRANSPORT)
+    #include <helpers/esp32/SerialBLEInterface.h>
+    #include <helpers/esp32/SerialWifiInterface.h>
+    #include <helpers/ArduinoSerialInterface.h>
+    SerialBLEInterface     ble_iface;
+    SerialWifiInterface    wifi_iface;
+    ArduinoSerialInterface usb_iface;
+    BaseSerialInterface* active_serial = &ble_iface;  // resolved in setup() from NodePrefs
+    #define serial_interface (*active_serial)
+    #ifndef TCP_PORT
+      #define TCP_PORT 5000
+    #endif
+    #ifndef WIFI_SSID
+      #define WIFI_SSID ""
+    #endif
+    #ifndef WIFI_PWD
+      #define WIFI_PWD ""
+    #endif
+  #elif defined(WIFI_SSID)
     #include <helpers/esp32/SerialWifiInterface.h>
     SerialWifiInterface serial_interface;
     #ifndef TCP_PORT
@@ -193,9 +211,32 @@ void setup() {
     #endif
   );
 
-#ifdef WIFI_SSID
+#if defined(MULTI_TRANSPORT)
+  {
+    NodePrefs* np = the_mesh.getNodePrefs();
+    // USB-CDC companion is always available in parallel for on-demand config
+    usb_iface.begin(Serial);
+    the_mesh.setSecondarySerial(&usb_iface);
+    if (the_mesh.getConnectMode() == CONNECT_MODE_TCP) {
+      active_serial = &wifi_iface;
+      board.setInhibitSleep(true);   // prevent sleep when WiFi is active
+      const char* ssid = np->wifi_ssid[0] ? np->wifi_ssid : WIFI_SSID;
+      const char* pwd  = np->wifi_pwd[0]  ? np->wifi_pwd  : WIFI_PWD;
+      WiFi.begin(ssid, pwd);
+      wifi_iface.begin(TCP_PORT);
+    } else {
+      active_serial = &ble_iface;
+      ble_iface.begin(BLE_NAME_PREFIX, np->node_name, the_mesh.getBLEPin());
+    }
+  }
+#elif defined(WIFI_SSID)
   board.setInhibitSleep(true);   // prevent sleep when WiFi is active
-  WiFi.begin(WIFI_SSID, WIFI_PWD);
+  {
+    NodePrefs* np = the_mesh.getNodePrefs();
+    const char* ssid = np->wifi_ssid[0] ? np->wifi_ssid : WIFI_SSID;
+    const char* pwd  = np->wifi_pwd[0]  ? np->wifi_pwd  : WIFI_PWD;
+    WiFi.begin(ssid, pwd);
+  }
   serial_interface.begin(TCP_PORT);
 #elif defined(BLE_PIN_CODE)
   serial_interface.begin(BLE_NAME_PREFIX, the_mesh.getNodePrefs()->node_name, the_mesh.getBLEPin());
@@ -207,6 +248,9 @@ void setup() {
   serial_interface.begin(Serial);
 #endif
   the_mesh.startInterface(serial_interface);
+#ifdef MULTI_TRANSPORT
+  ui_task.setSerial(active_serial);
+#endif
 #else
   #error "need to define filesystem"
 #endif

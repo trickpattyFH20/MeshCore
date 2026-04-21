@@ -89,6 +89,9 @@ public:
   void toggleBuzzer();
   bool getGPSState();
   void toggleGPS();
+#ifdef MULTI_TRANSPORT
+  void toggleConnectMode();
+#endif
 
 
   // from AbstractUITask

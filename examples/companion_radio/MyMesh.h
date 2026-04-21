@@ -166,6 +166,14 @@ protected:
 public:
   void savePrefs() { _store->savePrefs(_prefs, sensors.node_lat, sensors.node_lon); }
 
+  uint8_t getConnectMode() const { return _prefs.connect_mode; }
+  void setConnectMode(uint8_t mode) { _prefs.connect_mode = mode; savePrefs(); }
+
+  void setSecondarySerial(BaseSerialInterface* serial) {
+    _secondary_serial = serial;
+    if (_secondary_serial) _secondary_serial->enable();
+  }
+
 #if ENV_INCLUDE_GPS == 1
   void applyGpsPrefs() {
     sensors.setSettingValue("gps", _prefs.gps_enabled ? "1" : "0");
@@ -207,6 +215,7 @@ private:
   uint32_t pending_telemetry, pending_discovery;   // pending _TELEMETRY_REQ
   uint32_t pending_req;   // pending _BINARY_REQ
   BaseSerialInterface *_serial;
+  BaseSerialInterface *_secondary_serial = nullptr;
   AbstractUITask* _ui;
 
   ContactsIterator _iter;

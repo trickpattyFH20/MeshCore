@@ -1523,7 +1523,7 @@ void MyMesh::handleCmdFrame(size_t len) {
     } else if (mode > RETRANSMIT_MODE_ZERO_HOP) {
       writeErrFrame(ERR_CODE_ILLEGAL_ARG);
     } else {
-      Packet* pkt = obtainNewPacket();
+      auto pkt = obtainNewPacket();
       if (pkt == NULL) {
         writeErrFrame(ERR_CODE_TABLE_FULL);
       } else if (!pkt->readFrom(wire, wire_len)) {

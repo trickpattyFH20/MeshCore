@@ -248,7 +248,7 @@ void setup() {
   serial_interface.begin(Serial);
 #endif
   the_mesh.startInterface(serial_interface);
-#ifdef MULTI_TRANSPORT
+#if defined(MULTI_TRANSPORT) && defined(DISPLAY_CLASS)
   ui_task.setSerial(active_serial);
 #endif
 #else

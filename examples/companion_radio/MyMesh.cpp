@@ -49,7 +49,8 @@
 #define CMD_SET_WIFI_SSID             44
 #define CMD_SET_WIFI_PASSWORD         45
 #define CMD_GET_WIFI_SSID             46
-// NOTE: CMD range 47..49 parked, potentially for more WiFi operations
+#define CMD_SET_CONNECT_MODE          47
+// NOTE: CMD range 48..49 parked, potentially for more WiFi operations
 #define CMD_SEND_BINARY_REQ           50
 #define CMD_FACTORY_RESET             51
 #define CMD_SEND_PATH_DISCOVERY_REQ   52
@@ -1982,6 +1983,16 @@ void MyMesh::handleCmdFrame(size_t len) {
     memcpy(&out_frame[i], _prefs.wifi_ssid, slen);
     i += slen;
     _serial->writeFrame(out_frame, i);
+  } else if (cmd_frame[0] == CMD_SET_CONNECT_MODE && len >= 2) {
+    uint8_t mode = cmd_frame[1];
+    if (mode != CONNECT_MODE_BLE && mode != CONNECT_MODE_TCP) {
+      writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+    } else {
+      _prefs.connect_mode = mode;
+      savePrefs();
+      writeOKFrame();
+      // Caller must issue CMD_REBOOT (0x13) for the new transport to take effect.
+    }
   } else {
     writeErrFrame(ERR_CODE_UNSUPPORTED_CMD);
     MESH_DEBUG_PRINTLN("ERROR: unknown command: %02X", cmd_frame[0]);

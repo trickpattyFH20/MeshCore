@@ -61,6 +61,12 @@
 #define CMD_SEND_CHANNEL_DATA         62
 #define CMD_SET_DEFAULT_FLOOD_SCOPE   63
 #define CMD_GET_DEFAULT_FLOOD_SCOPE   64
+#define CMD_SEND_RETRANSMIT           65   // MQTT downlink: retransmit a fully-formed packet verbatim
+
+// CMD_SEND_RETRANSMIT route mode byte values
+#define RETRANSMIT_MODE_FLOOD         0
+#define RETRANSMIT_MODE_DIRECT        1
+#define RETRANSMIT_MODE_ZERO_HOP      2
 
 // Stats sub-types for CMD_GET_STATS
 #define STATS_TYPE_CORE               0
@@ -1496,6 +1502,44 @@ void MyMesh::handleCmdFrame(size_t len) {
       }
     } else {
       writeErrFrame(ERR_CODE_UNSUPPORTED_CMD); // flood, not supported (yet)
+    }
+  } else if (cmd_frame[0] == CMD_SEND_RETRANSMIT && len >= 4) {
+    // Frame: [0]=opcode [1]=mode [2]=allow_direct [3..]=full wire-format packet bytes
+    uint8_t mode = cmd_frame[1];
+    uint8_t allow_direct = cmd_frame[2];
+    const uint8_t* wire = &cmd_frame[3];
+    uint8_t wire_len = (uint8_t)(len - 3);
+
+    if (mode == RETRANSMIT_MODE_DIRECT && !allow_direct) {
+      writeErrFrame(ERR_CODE_ILLEGAL_ARG); // direct mode requires explicit opt-in
+    } else if (mode > RETRANSMIT_MODE_ZERO_HOP) {
+      writeErrFrame(ERR_CODE_ILLEGAL_ARG);
+    } else {
+      Packet* pkt = obtainNewPacket();
+      if (pkt == NULL) {
+        writeErrFrame(ERR_CODE_TABLE_FULL);
+      } else if (!pkt->readFrom(wire, wire_len)) {
+        releasePacket(pkt);
+        writeErrFrame(ERR_CODE_ILLEGAL_ARG); // malformed wire bytes
+      } else {
+        // Packet's payload_type + payload are preserved verbatim — the original
+        // sender's cryptographic identity stays intact. sendFlood/sendDirect/
+        // sendZeroHop rewrite only the 2-bit route_type in the header and set
+        // path/path_len per mode, which is exactly what we want.
+        uint8_t path_hash_size = pkt->getPathHashSize();
+        switch (mode) {
+          case RETRANSMIT_MODE_FLOOD:
+            sendFlood(pkt, 0, path_hash_size);
+            break;
+          case RETRANSMIT_MODE_DIRECT:
+            sendDirect(pkt, pkt->path, pkt->path_len);
+            break;
+          case RETRANSMIT_MODE_ZERO_HOP:
+            sendZeroHop(pkt);
+            break;
+        }
+        writeOKFrame();
+      }
     }
   } else if (cmd_frame[0] == CMD_SEND_LOGIN && len >= 1 + PUB_KEY_SIZE) {
     uint8_t *pub_key = &cmd_frame[1];
